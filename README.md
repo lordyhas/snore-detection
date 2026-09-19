@@ -31,6 +31,7 @@ spectrograms and classified by a small CNN written in PyTorch.
 │   ├── train.py             # Training loop
 │   ├── export.py            # ONNX export of the mobile models
 │   ├── inference.py         # Predictions on audio files
+│   ├── plot_history.py      # Learning curves of one or more trainings
 │   └── sanity_check.py      # Checks to run before trusting a training
 ├── tests/                   # Tests of the sanity checks
 ├── main.py                  # Entry point: preprocess + train in one command
@@ -76,6 +77,21 @@ The main options are `--epochs`, `--batch-size`, `--learning-rate`, `--weight-de
 `--early-stopping-patience`, `--sample-rate`, `--duration`, `--n-mels`, `--n-fft` and
 `--hop-length`. The best checkpoint is saved to `models/audio_cnn.pth`.
 
+### Training history
+
+Every training also writes `models/<model>_history.json`: the hyperparameters, the
+device, and for each epoch the learning rate, the train and validation loss, the
+accuracy, precision, recall and F1, and the duration. The same history is stored in the
+checkpoint under the `history` key. To draw the learning curves:
+
+```bash
+python -m src.plot_history models/mobile_tiny_history.json          # writes a .png next to it
+python -m src.plot_history models/modal/*/history.json --output runs.png   # compare runs
+```
+
+The dotted line marks the best epoch, the one whose weights were kept. A validation
+loss that rises while the train loss keeps falling is the sign of overfitting.
+
 ### Mobile models
 
 `--model` selects what is trained: `audio_cnn` (default), `mobile_small` or
@@ -108,9 +124,17 @@ modal run modal_app.py --model audio_cnn --epochs 30 --learning-rate 0.0005
 
 - The dataset and the trained models are kept on a Modal volume named
   `snore-detection-data`, so the audio files are uploaded only once.
-- The checkpoint and the ONNX file are downloaded to `models/modal/` (not versioned),
-  so a cloud run never overwrites the models in `models/`. Use `--output-dir` to
-  change the folder.
+- Each run gets its own folder, named after its date (UTC) and model, for example
+  `2026-09-19_143012_mobile_tiny/`, with the checkpoint, the ONNX file, `history.json`
+  and the learning curves `curves.png`. It is kept on the volume under `/runs/` and
+  downloaded to `models/modal/` (not versioned), so no run overwrites another, nor the
+  models in `models/`. Use `--output-dir` to change the local folder.
+- To list or fetch the runs kept on the volume, from any machine:
+
+  ```bash
+  modal volume ls snore-detection-data /runs
+  modal volume get snore-detection-data /runs/2026-09-19_143012_mobile_tiny models/modal/
+  ```
 - The function asks for a T4 GPU, billed by Modal for the seconds used; change
   `gpu="T4"` in `modal_app.py` for another type.
 - Options left out keep the defaults of `src/train.py`.
