@@ -40,6 +40,7 @@ htmlcov/
 
 # Model checkpoints
 models/*.pth
+models/*_history.json
 
 # Models downloaded from Modal
 models/modal/
