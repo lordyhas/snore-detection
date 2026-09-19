@@ -8,7 +8,9 @@ import logging
 import os
 import random
 import argparse
+import json
 import time
+from datetime import datetime, timezone
 
 import numpy as np
 import torch
@@ -66,6 +68,15 @@ def _run_epoch(model, loader, criterion, device, optimizer=None):
 def _to_floats(metrics: dict) -> dict:
     """Plain Python floats: numpy scalars do not go into JSON or a weights-only load."""
     return {name: float(value) for name, value in metrics.items()}
+
+
+def _save_json(path: str, content: dict) -> None:
+    """Write atomically, so an interrupted run never leaves half a file."""
+    temporary_path = f"{path}.tmp"
+    with open(temporary_path, "w", encoding="utf-8") as file:
+        json.dump(content, file, indent=2)
+        file.write("\n")
+    os.replace(temporary_path, path)
 
 
 def train_model(
@@ -197,6 +208,8 @@ def train_model(
     epochs_without_improvement = 0
     best_state = None
     history = []
+    stopped_early = False
+    started_at = datetime.now(timezone.utc)
     for epoch in range(1, num_epochs + 1):
         epoch_start = time.perf_counter()
         epoch_learning_rate = optimizer.param_groups[0]["lr"]
@@ -237,6 +250,7 @@ def train_model(
         else:
             epochs_without_improvement += 1
             if epochs_without_improvement >= early_stopping_patience:
+                stopped_early = True
                 logger.info("Stopping early after epoch %d.", epoch)
                 break
 
@@ -262,6 +276,33 @@ def train_model(
         },
         model_path,
     )
+    # the same history as plain JSON, readable without PyTorch (see src/plot_history.py)
+    history_path = os.path.join(MODEL_DIR, f"{model_name}_history.json")
+    _save_json(history_path, {
+        "model_name": model_name,
+        "started_at": started_at.isoformat(timespec="seconds"),
+        "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+        "hyperparameters": {
+            "epochs": epochs,
+            "batch_size": batch_size,
+            "learning_rate": learning_rate,
+            "weight_decay": weight_decay,
+            "early_stopping_patience": early_stopping_patience,
+            "sample_rate": sample_rate,
+            "duration": duration,
+            "n_mels": n_mels,
+            "n_fft": n_fft,
+            "hop_length": hop_length,
+        },
+        "train_size": len(train_dataset),
+        "validation_size": len(val_dataset),
+        "stopped_early": stopped_early,
+        "best_epoch": best_epoch,
+        "validation_loss": float(best_val_loss),
+        "validation_metrics": _to_floats(best_val_metrics),
+        "epochs": history,
+    })
+    logger.info("Saved the training history to %s.", history_path)
     logger.info(
         "Saved best model to %s (epoch %d, val loss %.4f). "
         "Best validation metrics: %s",
