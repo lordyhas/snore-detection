@@ -8,6 +8,7 @@ import logging
 import os
 import random
 import argparse
+import time
 
 import numpy as np
 import torch
@@ -60,6 +61,11 @@ def _run_epoch(model, loader, criterion, device, optimizer=None):
         "recall": recall_score(targets, predictions, zero_division=0),
         "f1": f1_score(targets, predictions, zero_division=0),
     }
+
+
+def _to_floats(metrics: dict) -> dict:
+    """Plain Python floats: numpy scalars do not go into JSON or a weights-only load."""
+    return {name: float(value) for name, value in metrics.items()}
 
 
 def train_model(
@@ -190,12 +196,24 @@ def train_model(
     best_val_metrics = None
     epochs_without_improvement = 0
     best_state = None
+    history = []
     for epoch in range(1, num_epochs + 1):
+        epoch_start = time.perf_counter()
+        epoch_learning_rate = optimizer.param_groups[0]["lr"]
         train_loss, train_metrics = _run_epoch(
             model, train_loader, criterion, device, optimizer
         )
         val_loss, val_metrics = _run_epoch(model, val_loader, criterion, device)
         scheduler.step(val_loss)
+        history.append({
+            "epoch": epoch,
+            "learning_rate": epoch_learning_rate,
+            "train_loss": float(train_loss),
+            "train_metrics": _to_floats(train_metrics),
+            "validation_loss": float(val_loss),
+            "validation_metrics": _to_floats(val_metrics),
+            "seconds": round(time.perf_counter() - epoch_start, 2),
+        })
 
         logger.info(
             "Epoch %d/%d - train loss: %.4f, val loss: %.4f, "
@@ -240,6 +258,7 @@ def train_model(
             "best_epoch": best_epoch,
             "validation_loss": best_val_loss,
             "validation_metrics": best_val_metrics,
+            "history": history,
         },
         model_path,
     )
